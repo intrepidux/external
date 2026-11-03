@@ -1,7 +1,7 @@
 {
     'name': 'L10n Do dgii fix report invoice VBS',
     'license': 'OPL-1',
-    'version': '1.4',
+    'version': '1.5',
     'depends': [
         'account',
         'l10n_do_accounting',

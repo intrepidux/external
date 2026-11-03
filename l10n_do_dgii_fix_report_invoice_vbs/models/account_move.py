@@ -3,7 +3,11 @@
 import logging
 
 from odoo import api, fields, models, _
+from odoo.exceptions import RedirectWarning, UserError, ValidationError
+
 from odoo.tools.float_utils import float_is_zero, float_round
+
+from .constants import L10N_DO_NCF_TYPES_WITH_EXPIRATION
 
 _logger = logging.getLogger(__name__)
 
@@ -244,3 +248,190 @@ class AccountMove(models.Model):
         if origin_date and payload.get("record") is not None:
             payload["record"]["l10n_do_origin_ncf_date"] = origin_date
         return payload
+
+    @api.constrains("state", "line_ids", "partner_id")
+    def _check_products_export_ncf(self):
+        for rec in self.filtered(
+            lambda r: r.company_id.country_id == self.env.ref("base.do")
+            and r.l10n_latam_document_type_id
+            and r.move_type == "out_invoice"
+            and r.state in ("posted", "cancel")
+        ):
+            if rec.partner_id.country_id and rec.partner_id.country_id.code != "DO":
+                export_types = ("export", "e-export")
+                consumer_types = ("consumer", "e-consumer")
+                if any(
+                    p.type != "service"
+                    for p in rec.invoice_line_ids.mapped("product_id")
+                    if p
+                ):
+                    if rec.l10n_latam_document_type_id.l10n_do_ncf_type not in export_types:
+                        raise UserError(
+                            _(
+                                "Goods sales to overseas customers must have "
+                                "Exportaciones Fiscal Type"
+                            )
+                        )
+                elif (
+                    rec.l10n_latam_document_type_id.l10n_do_ncf_type
+                    not in consumer_types
+                ):
+                    raise UserError(
+                        _(
+                            "Services sales to oversas customer must have "
+                            "Consumo Fiscal Type"
+                        )
+                    )
+
+    @api.depends("journal_id", "l10n_latam_use_documents")
+    def _compute_sequence_almost_expired(self):
+        super()._compute_sequence_almost_expired()
+        self._compute_sequence_almost_expired_ecf()
+
+    def _compute_sequence_almost_expired_ecf(self):
+        """Extend base expiration alert to e-CF types with expiration."""
+        for invoice in self:
+            if invoice.sequence_almost_expired:
+                continue
+            if not (
+                invoice.journal_id.l10n_do_sequence_ids
+                and invoice.l10n_latam_use_documents
+            ):
+                continue
+            sequence = invoice.journal_id.l10n_do_sequence_ids.filtered(
+                lambda seq: seq.l10n_latam_document_type_id
+                == invoice.l10n_latam_document_type_id
+            )
+            if not sequence or not sequence.expire_ncf or not invoice.ncf_expiration_date:
+                continue
+            ncf_type = invoice.l10n_ncf_type_name
+            if ncf_type not in L10N_DO_NCF_TYPES_WITH_EXPIRATION:
+                continue
+            if ncf_type in (
+                "fiscal",
+                "debit_note",
+                "export",
+                "special",
+                "governmental",
+            ):
+                continue
+            today = fields.Date.today()
+            if (invoice.ncf_expiration_date - today).days <= sequence.expire_ncf:
+                invoice.sequence_almost_expired = True
+
+    def _post(self, soft=True):
+        from odoo.addons.l10n_do_accounting.models.account_move import (
+            AccountMove as L10nDoAccountMove,
+        )
+        from odoo.tools.misc import get_lang
+
+        res = super(L10nDoAccountMove, self)._post(soft)
+        for move in self:
+            if move.auto_post and move.date > fields.Date.today():
+                raise UserError(
+                    _(
+                        "This move is configured to be auto-posted on %s",
+                        move.date.strftime(get_lang(self.env).date_format),
+                    )
+                )
+
+            to_write = {}
+            sequence = False
+            if move.payment_id.payment_type == "outbound" and (
+                move.name in ("/", "/0", False) or move.name == move.partner_id.name
+            ):
+                sequence = move._get_sequence(outbound=True)
+            elif move.payment_id.payment_type == "inbound" and (
+                move.name in ("/", "/0", False) or move.name == move.partner_id.name
+            ):
+                sequence = move._get_sequence(inbound=True)
+            elif move.name in ("/", "/0", False) or move.name == move.partner_id.name:
+                sequence = move._get_sequence()
+
+            if not sequence and move.name in ("/", "/0", False):
+                raise UserError(_("Please define a sequence on your journal."))
+
+            if move.journal_id.active is False and move.name == "/":
+                raise UserError(
+                    _("This Journal is not active, please change it to one which is active.")
+                )
+
+            if (
+                (not move.posted_before and move.journal_id.assigned_sequences is True)
+                or move.name in ("/", "/0")
+            ):
+                to_write["name"] = sequence.with_context(
+                    ir_sequence_date=move.date
+                ).next_by_id()
+
+            to_write["l10n_ncf_type_name"] = move.l10n_ncf_type_name
+            move.write(to_write)
+
+            if move.move_type == "out_invoice" and move.payment_reference == "/":
+                to_write = {
+                    "payment_reference": to_write["name"],
+                    "line_ids": [],
+                }
+                for line in move.line_ids.filtered(
+                    lambda line: line.account_id.user_type_id.type
+                    in ("receivable", "payable")
+                ):
+                    to_write["line_ids"].append(
+                        (1, line.id, {"name": to_write["payment_reference"]})
+                    )
+                move.write(to_write)
+
+            for rec in move.filtered(
+                lambda x: x.l10n_latam_use_documents and not x.l10n_latam_document_number
+            ):
+                if not rec.l10n_latam_sequence_id:
+                    raise UserError(
+                        _("No sequence or document number linked to invoice id %s")
+                        % rec.id
+                    )
+                if rec.move_type in ("in_receipt", "out_receipt"):
+                    raise UserError(
+                        _("We do not accept the usage of document types on receipts yet. ")
+                    )
+                rec.l10n_latam_document_number = rec.l10n_latam_sequence_id.next_by_id()
+
+            if move.l10n_latam_use_documents:
+                sequence = move.journal_id.l10n_do_sequence_ids.filtered(
+                    lambda seq: seq.l10n_latam_document_type_id
+                    == move.l10n_latam_document_type_id
+                )
+                if sequence and sequence.number_next_actual > sequence.max_number_next:
+                    raise ValidationError(
+                        _(
+                            "Los comprobantes el tipo de NCF %s se han agotado,"
+                            " el maximo numero disponible actualmente es de %s y el ultimo numeral utilizado fue el "
+                            "%s.",
+                            move.l10n_latam_document_type_id.name,
+                            sequence.max_number_next,
+                            sequence.max_number_next,
+                        )
+                    )
+            move._compute_sequence_almost_depleted()
+
+            l10n_do_invoices = self.filtered(
+                lambda inv: inv.company_id.country_id == self.env.ref("base.do")
+                and inv.l10n_latam_use_documents
+            )
+            for invoice in l10n_do_invoices.filtered(
+                lambda inv: inv.l10n_latam_sequence_id
+            ):
+                ncf_type = (
+                    invoice.l10n_latam_sequence_id.l10n_latam_document_type_id.l10n_do_ncf_type
+                )
+                if (
+                    ncf_type in L10N_DO_NCF_TYPES_WITH_EXPIRATION
+                    and not invoice.l10n_latam_sequence_id.expiration_date
+                ):
+                    raise UserError(
+                        _(
+                            "Favor de asignar una fecha de expiracion al comprobante %s para poder emitir "
+                            "una factura.",
+                            invoice.l10n_latam_sequence_id.name,
+                        )
+                    )
+        return res

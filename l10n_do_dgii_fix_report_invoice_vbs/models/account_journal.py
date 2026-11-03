@@ -1,10 +1,87 @@
 # -*- coding: utf-8 -*-
 
-from odoo import api, models
+from odoo import _, api, models
+from odoo.exceptions import RedirectWarning
+
+from .constants import B_TO_ECF_NCF_TYPE
 
 
 class AccountJournal(models.Model):
     _inherit = "account.journal"
+
+    @api.model
+    def _vbs_extend_ncf_types_with_ecf(self, type_list):
+        extended = list(type_list)
+        for ncf_type in type_list:
+            ecf_type = B_TO_ECF_NCF_TYPE.get(ncf_type)
+            if ecf_type and ecf_type not in extended:
+                extended.append(ecf_type)
+        return extended
+
+    def _get_journal_ncf_types(self, counterpart_partner=False, invoice=False):
+        self.ensure_one()
+        ncf_types_data = {
+            "issued": {
+                "taxpayer": self._vbs_extend_ncf_types_with_ecf(["fiscal"]),
+                "non_payer": self._vbs_extend_ncf_types_with_ecf(["consumer", "unique"]),
+                "nonprofit": self._vbs_extend_ncf_types_with_ecf(["fiscal"]),
+                "special": self._vbs_extend_ncf_types_with_ecf(["special"]),
+                "governmental": self._vbs_extend_ncf_types_with_ecf(["governmental"]),
+                "foreigner": self._vbs_extend_ncf_types_with_ecf(["export", "consumer"]),
+            },
+            "received": {
+                "taxpayer": self._vbs_extend_ncf_types_with_ecf(
+                    ["fiscal", "special", "governmental"]
+                ),
+                "non_payer": self._vbs_extend_ncf_types_with_ecf(["informal", "minor"]),
+                "nonprofit": self._vbs_extend_ncf_types_with_ecf(["special", "governmental"]),
+                "special": self._vbs_extend_ncf_types_with_ecf(
+                    ["fiscal", "special", "governmental"]
+                ),
+                "governmental": self._vbs_extend_ncf_types_with_ecf(
+                    ["fiscal", "special", "governmental"]
+                ),
+                "foreigner": self._vbs_extend_ncf_types_with_ecf(["import", "exterior"]),
+            },
+        }
+        if not self.company_id.vat:
+            action = self.env.ref("base.action_res_company_form")
+            msg = _("Cannot create chart of account until you configure your VAT.")
+            raise RedirectWarning(msg, action.id, _("Go to Companies"))
+
+        ncf_types = list(
+            set(
+                [
+                    value
+                    for dic in ncf_types_data[
+                        "issued" if self.type == "sale" else "received"
+                    ].values()
+                    for value in dic
+                ]
+            )
+        )
+        if not counterpart_partner:
+            ncf_notes = self._vbs_extend_ncf_types_with_ecf(
+                ["fiscal", "debit_note", "credit_note"]
+            )
+            ncf_external = self._vbs_extend_ncf_types_with_ecf(
+                ["fiscal", "special", "governmental"]
+            )
+            res = (
+                ncf_types + ncf_notes
+                if self.type == "sale"
+                else [ncf for ncf in ncf_types if ncf not in ncf_external]
+            )
+            return self._get_all_ncf_types(res, invoice=invoice)
+
+        counterpart_ncf_types = ncf_types_data[
+            "issued" if self.type == "sale" else "received"
+        ][counterpart_partner.l10n_do_dgii_tax_payer_type]
+        ncf_types = list(set(ncf_types) & set(counterpart_ncf_types))
+        if invoice and invoice.move_type in ["out_refund", "in_refund"]:
+            ncf_types = self._vbs_extend_ncf_types_with_ecf(["credit_note"])
+
+        return self._get_all_ncf_types(ncf_types, invoice=invoice)
 
     def _get_l10n_do_fiscal_sequence_mode(self):
         self.ensure_one()

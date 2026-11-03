@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.6 (2026-11-03)
+
+- Unify e-CF PDF typography (13px, aligned with tax totals) and force report `t-lang` to `es_DO` for line headers.
+
+## 1.5.5 (2026-11-03)
+
+- e-CF invoice PDF: force `es_DO` on DGII electronic print, reorganize header/customer/QR layout, Spanish payment reference text.
+
 ## 1.5 (2026-11-03)
 
 - e-CF E46/E47/E32 with foreign partners: extend NCF type selection, E-series regex validation (without weakening B-series stdnum checks), export/consumer constraints, journal NCF mappings with e- counterparts, and expiration-date rules for e-fiscal/e-export/e-special/e-governmental/e-debit_note.

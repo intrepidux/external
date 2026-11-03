@@ -1,38 +1,206 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <odoo>
 
-    <!-- Adaptado a l10n_do_accounting v15 + campos itx_* de l10n_do_dgii_fe_base -->
     <template id="report_invoice_document_ecf_fix"
               inherit_id="l10n_do_accounting.report_invoice_document_inherited"
               priority="20">
 
         <xpath expr="//t[@t-set='is_l10n_do_invoice']" position="replace">
             <t t-set="is_l10n_do_invoice" t-value="o.company_id.country_id.code == 'DO' and (o.l10n_latam_use_documents or o.is_ecf_invoice)"/>
+            <t t-set="is_dgii_ecf_print" t-value="o._vbs_is_dgii_ecf_print()"/>
+            <t t-if="is_dgii_ecf_print">
+                <t t-set="lang" t-value="'es_DO'"/>
+                <t t-set="o" t-value="o.with_context(lang=lang)"/>
+            </t>
+            <style t-if="is_dgii_ecf_print">
+                .vbs-dgii-ecf-print {
+                    font-size: 13px;
+                    line-height: 1.45;
+                    color: #000;
+                }
+                .vbs-dgii-ecf-print table.o_main_table thead tr th {
+                    font-size: 13px !important;
+                    font-weight: 700;
+                    text-transform: none !important;
+                    padding: 6px 5px !important;
+                }
+                .vbs-dgii-ecf-print table.o_main_table tbody tr td {
+                    font-size: 13px !important;
+                    padding: 6px 5px !important;
+                }
+                .vbs-dgii-ecf-print div#total table,
+                .vbs-dgii-ecf-print div#total table td,
+                .vbs-dgii-ecf-print div#total table th,
+                .vbs-dgii-ecf-print div#total table strong,
+                .vbs-dgii-ecf-print div#total table span {
+                    font-size: 13px !important;
+                }
+                .vbs-dgii-ecf-print .vbs-dgii-ecf-doc-title {
+                    font-size: 14px !important;
+                    font-weight: 700;
+                }
+                .vbs-dgii-ecf-print .vbs-dgii-ecf-qr-block,
+                .vbs-dgii-ecf-print .vbs-dgii-ecf-qr-block td {
+                    font-size: 13px !important;
+                }
+            </style>
+        </xpath>
+
+        <xpath expr="//div[hasclass('page')]" position="attributes">
+            <attribute name="t-attf-class">{{ 'vbs-dgii-ecf-print' if is_dgii_ecf_print else '' }}</attribute>
         </xpath>
 
         <xpath expr="//div[@id='informations' and hasclass('row')]" position="attributes">
             <attribute name="t-if">not is_l10n_do_invoice</attribute>
         </xpath>
 
-        <xpath expr="//div[@id='qrcode']" position="after">
-            <div t-if="is_l10n_do_invoice and o.is_ecf_invoice and (o.itx_dgii_electronic_stamp_encoded or o.l10n_do_ecf_security_code)"
-                 class="text-center" style="margin-top: 16px;">
-                <div style="display: inline-block; vertical-align: top;">
-                    <img t-if="o.itx_dgii_electronic_stamp_encoded"
-                         t-att-src="'/report/barcode/?barcode_type=QR&amp;width=100&amp;height=100&amp;value=' + o.itx_dgii_electronic_stamp_encoded"/>
+        <!-- Reemplaza cabecera heredada (duplicada / mezclada) en e-CF DGII -->
+        <xpath expr="//div[hasclass('page')]/div[hasclass('row')][1]" position="attributes">
+            <attribute name="t-if">not is_dgii_ecf_print</attribute>
+        </xpath>
+        <xpath expr="//div[hasclass('page')]/div[hasclass('row')][1]" position="before">
+            <div t-if="is_dgii_ecf_print" class="row vbs-dgii-ecf-header mb-3">
+                <div class="col-6">
+                    <div class="vbs-dgii-ecf-doc-title" style="margin-bottom: 4px;">
+                        <span t-field="o.company_id.partner_id.name"/>
+                    </div>
+                    <div>
+                        <strong>RNC emisor:</strong>
+                        <span t-field="o.company_id.vat"/>
+                    </div>
+                    <div>
+                        <strong>No. factura:</strong>
+                        <span t-field="o.name"/>
+                    </div>
+                    <div>
+                        <strong>Fecha emisión:</strong>
+                        <span t-field="o.invoice_date"/>
+                    </div>
+                    <div t-if="o.invoice_date_due and o.move_type == 'out_invoice' and o.state == 'posted'">
+                        <strong>Fecha vencimiento:</strong>
+                        <span t-field="o.invoice_date_due"/>
+                    </div>
                 </div>
-                <div style="display: inline-block; vertical-align: top; margin-left: 10px; text-align: left;">
-                    <t t-if="o.l10n_do_ecf_security_code">
-                        <strong>Código de Seguridad:</strong><br/>
-                        <span t-esc="o.l10n_do_ecf_security_code"/>
-                        <br/>
+                <div class="col-6 text-right">
+                    <div class="vbs-dgii-ecf-doc-title text-right" style="margin-bottom: 6px;">
+                        <span t-field="o.l10n_latam_document_type_id.report_name"/>
+                    </div>
+                    <div>
+                        <strong>NCF:</strong>
+                        <span t-field="o.l10n_latam_document_number"/>
+                    </div>
+                    <div t-if="(o.move_type == 'out_refund' or o.move_type == 'in_refund') and o.l10n_do_origin_ncf">
+                        <strong>NCF modificado:</strong>
+                        <span t-field="o.l10n_do_origin_ncf"/>
+                    </div>
+                    <div t-if="o.state == 'posted' and o.ncf_expiration_date">
+                        <strong>Válida hasta:</strong>
+                        <span t-field="o.ncf_expiration_date"/>
+                    </div>
+                </div>
+            </div>
+            <div t-if="is_dgii_ecf_print" class="row vbs-dgii-ecf-customer mb-3">
+                <div class="col-12">
+                    <t t-if="o.partner_id.vat">
+                        <t t-if="len(o.partner_id.vat or '') == 9">
+                            <strong>RNC cliente:</strong>
+                            <span t-field="o.partner_id.vat"/>
+                            <span style="margin-left: 16px;">
+                                <strong>Razón social:</strong>
+                                <span t-esc="(o.partner_id.commercial_partner_id or o.partner_id).name"/>
+                            </span>
+                        </t>
+                        <t t-elif="len(o.partner_id.vat or '') == 11">
+                            <strong>Cédula cliente:</strong>
+                            <span t-field="o.partner_id.vat"/>
+                            <span style="margin-left: 16px;">
+                                <strong>Nombre:</strong>
+                                <span t-field="o.partner_id.name"/>
+                            </span>
+                        </t>
+                        <t t-else="">
+                            <strong>ID cliente:</strong>
+                            <span t-field="o.partner_id.vat"/>
+                            <span style="margin-left: 16px;">
+                                <strong>Nombre:</strong>
+                                <span t-field="o.partner_id.name"/>
+                            </span>
+                        </t>
                     </t>
-                    <t t-if="o.l10n_do_ecf_sign_date">
-                        <strong>Fecha Firma Digital:</strong><br/>
-                        <span t-esc="context_timestamp(o.l10n_do_ecf_sign_date).strftime('%d-%m-%Y %H:%M:%S')"/>
+                    <t t-else="">
+                        <strong>Nombre:</strong>
+                        <span t-field="o.partner_id.name"/>
+                    </t>
+                    <t t-if="o.partner_id.street">
+                        <br/>
+                        <strong>Dirección cliente:</strong>
+                        <span t-field="o.partner_id" t-options='{"widget": "contact", "fields": ["address"], "no_marker": True}'/>
                     </t>
                 </div>
             </div>
+        </xpath>
+
+        <xpath expr="//div[@name='invoice_partner_address']" position="attributes">
+            <attribute name="t-attf-class">{{ 'd-none' if is_dgii_ecf_print else '' }}</attribute>
+        </xpath>
+        <xpath expr="//div[@name='client_address']" position="attributes">
+            <attribute name="t-attf-class">{{ 'd-none' if is_dgii_ecf_print else '' }}</attribute>
+        </xpath>
+
+        <!-- Hide paper copy labels on DGII e-CF -->
+        <xpath expr="//div[@id='total']/following-sibling::div[hasclass('text-muted')]" position="attributes">
+            <attribute name="t-if">not is_dgii_ecf_print</attribute>
+        </xpath>
+
+        <!-- Hide received / authorized signature block (l10n_do_accounting after #qrcode) -->
+        <xpath expr="//div[@id='qrcode']/following-sibling::div[contains(@style, 'padding-bottom')]" position="attributes">
+            <attribute name="t-if">not is_dgii_ecf_print</attribute>
+        </xpath>
+
+        <xpath expr="//p[@name='payment_communication']" position="attributes">
+            <attribute name="t-if">o.move_type in ('out_invoice', 'in_refund') and o.payment_reference and not is_dgii_ecf_print</attribute>
+        </xpath>
+        <xpath expr="//p[@name='payment_communication']" position="after">
+            <p t-if="is_dgii_ecf_print and o.move_type in ('out_invoice', 'in_refund') and o.payment_reference"
+               name="payment_communication"
+               style="margin-top: 8px;">
+                Utilice la siguiente referencia al realizar su pago:
+                <strong><span t-field="o.payment_reference"/></strong>
+                <t t-if="o.partner_bank_id">
+                    <br/>
+                    en la cuenta:
+                    <span t-field="o.partner_bank_id" class="font-weight-bold"/>
+                </t>
+            </p>
+        </xpath>
+
+        <xpath expr="//div[@id='qrcode']" position="after">
+            <t t-if="is_dgii_ecf_print">
+                <t t-set="vbs_qr_img" t-value="o._vbs_dgii_report_qr_img_src()"/>
+                <div class="vbs-dgii-ecf-qr-block" style="margin-top: 20px; page-break-inside: avoid; clear: both;">
+                    <table style="width: 100%; max-width: 520px; border-collapse: collapse; margin: 0 auto;">
+                        <tr>
+                            <td style="width: 130px; vertical-align: middle; text-align: center; padding-right: 12px;">
+                                <img t-if="vbs_qr_img"
+                                     t-att-src="vbs_qr_img"
+                                     alt="Código QR DGII"
+                                     style="width: 120px; height: 120px; display: block; margin: 0 auto;"/>
+                            </td>
+                            <td style="vertical-align: middle; text-align: left; line-height: 1.5;">
+                                <t t-if="o.l10n_do_ecf_security_code">
+                                    <strong>Código de seguridad:</strong><br/>
+                                    <span t-esc="o.l10n_do_ecf_security_code"/>
+                                    <br/><br/>
+                                </t>
+                                <t t-if="o.l10n_do_ecf_sign_date">
+                                    <strong>Fecha firma digital:</strong><br/>
+                                    <span t-esc="context_timestamp(o.l10n_do_ecf_sign_date).strftime('%d-%m-%Y %H:%M:%S')"/>
+                                </t>
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+            </t>
         </xpath>
 
     </template>

@@ -22,12 +22,86 @@ class AccountMove(models.Model):
         readonly=True,
     )
 
+    def _vbs_is_dgii_ecf_print(self):
+        """True for DGII electronic (E-series) invoice PDF layout."""
+        self.ensure_one()
+        if self.company_id.country_id.code != "DO":
+            return False
+        if not getattr(self.journal_id, "is_dgii", False):
+            return False
+        if getattr(self, "is_ecf_invoice", False):
+            return True
+        ncf = (self.l10n_latam_document_number or self.ref or "").strip().upper()
+        return ncf.startswith("E")
+
     def _l10n_do_ecf_document_type(self, ncf_type):
-        return self.env["l10n_latam.document.type"].search([
-            ("country_id.code", "=", "DO"),
-            ("code", "=", "E"),
-            ("l10n_do_ncf_type", "=", ncf_type),
-        ], limit=1)
+        return self.env["l10n_latam.document.type"].search(
+            [
+                ("country_id.code", "=", "DO"),
+                ("code", "=", "E"),
+                ("l10n_do_ncf_type", "=", ncf_type),
+            ],
+            limit=1,
+        )
+
+    def _vbs_dgii_report_qr_canonical(self):
+        """URL legible del sello DGII (desde API persistida en itx_xml_data)."""
+        self.ensure_one()
+        import json
+
+        if self.l10n_do_dgii_report_has_qr and self.itx_dgii_electronic_stamp:
+            return (self.itx_dgii_electronic_stamp or "").strip()
+
+        xml = self.itx_xml_data_id
+        if not xml:
+            return ""
+
+        stored = (xml.qr_code or "").strip()
+        if stored:
+            canonical = xml._canonical_qr_stamp_url()
+            if canonical:
+                return canonical
+
+        if xml.json_response:
+            try:
+                payload = json.loads(xml.json_response)
+            except (TypeError, ValueError):
+                payload = {}
+            if isinstance(payload, dict):
+                api_stamp = xml._extract_qr_stamp_from_api_response(payload)
+                if api_stamp:
+                    raw = xml._dgii_qr_to_canonical_url(api_stamp)
+                    canonical = xml._normalize_dgii_qr_canonical_url(raw)
+                    if canonical:
+                        return canonical
+        return ""
+
+    def _vbs_dgii_report_qr_barcode_value(self):
+        """Valor url-encoded para /report/barcode (?type=QR&amp;value=)."""
+        from odoo.tools import urls
+
+        canonical = self._vbs_dgii_report_qr_canonical()
+        return urls.url_quote_plus(canonical) if canonical else ""
+
+    def _vbs_dgii_report_qr_img_src(self):
+        """PNG embebido (data URI) para PDF — no depende de HTTP /report/barcode."""
+        import base64
+
+        canonical = self._vbs_dgii_report_qr_canonical()
+        if not canonical:
+            return ""
+        try:
+            png = self.env["ir.actions.report"].barcode(
+                "QR",
+                canonical,
+                width=150,
+                height=150,
+                barLevel="M",
+            )
+        except ValueError:
+            _logger.warning("Cannot render DGII QR PNG for move %s", self.id)
+            return ""
+        return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
     def _reverse_move_vals(self, default_values, cancel=True):
         res = super()._reverse_move_vals(default_values=default_values, cancel=cancel)

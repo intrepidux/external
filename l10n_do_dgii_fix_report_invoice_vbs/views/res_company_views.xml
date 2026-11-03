@@ -7,7 +7,8 @@
         <field name="arch" type="xml">
             <xpath expr="//field[@name='vat']" position="after">
                 <field name="l10n_do_ecf_issuer" />
-                <field name="l10n_do_fiscal_sequence_mode" readonly="not l10n_do_ecf_issuer"/>
+                <field name="l10n_do_fiscal_sequence_mode"
+                    attrs="{'readonly': [('l10n_do_ecf_issuer', '=', False)]}"/>
             </xpath>
         </field>
     </record>

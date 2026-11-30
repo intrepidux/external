@@ -3,14 +3,14 @@
 
     <!-- t-lang del reporte manda sobre las cadenas QWeb; partner en en_US dejaba thead en inglés -->
     <template id="report_invoice_lang_ecf" inherit_id="account.report_invoice">
-        <xpath expr="//t[@t-set='lang']" position="attributes">
-            <attribute name="t-value">'es_DO' if o._vbs_is_dgii_ecf_print() else o.partner_id.lang</attribute>
+        <xpath expr="//t[@t-set='lang']" position="replace">
+            <t t-set="lang" t-value="'es_DO' if o._vbs_is_dgii_ecf_print() else o.partner_id.lang"/>
         </xpath>
     </template>
 
     <template id="report_invoice_with_payments_lang_ecf" inherit_id="account.report_invoice_with_payments">
-        <xpath expr="//t[@t-set='lang']" position="attributes">
-            <attribute name="t-value">'es_DO' if o._vbs_is_dgii_ecf_print() else o.partner_id.lang</attribute>
+        <xpath expr="//t[@t-set='lang']" position="replace">
+            <t t-set="lang" t-value="'es_DO' if o._vbs_is_dgii_ecf_print() else o.partner_id.lang"/>
         </xpath>
     </template>
 

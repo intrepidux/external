@@ -50,6 +50,50 @@
             <attribute name="t-attf-class">{{ 'vbs-dgii-ecf-print' if is_dgii_ecf_print else '' }}</attribute>
         </xpath>
 
+        <!-- Cabeceras de líneas: no depender de t-lang / traducciones cargadas -->
+        <xpath expr="//th[@name='th_description']/span" position="before">
+            <span t-if="is_dgii_ecf_print">Descripción</span>
+        </xpath>
+        <xpath expr="//th[@name='th_description']/span" position="attributes">
+            <attribute name="t-if">not is_dgii_ecf_print</attribute>
+        </xpath>
+        <xpath expr="//th[@name='th_quantity']/span" position="before">
+            <span t-if="is_dgii_ecf_print">Cantidad</span>
+        </xpath>
+        <xpath expr="//th[@name='th_quantity']/span" position="attributes">
+            <attribute name="t-if">not is_dgii_ecf_print</attribute>
+        </xpath>
+        <xpath expr="//th[@name='th_priceunit']/span" position="before">
+            <span t-if="is_dgii_ecf_print">Precio unitario</span>
+        </xpath>
+        <xpath expr="//th[@name='th_priceunit']/span" position="attributes">
+            <attribute name="t-if">not is_dgii_ecf_print</attribute>
+        </xpath>
+        <xpath expr="//th[@name='th_price_unit']/span" position="before">
+            <span t-if="is_dgii_ecf_print">Desc.%</span>
+        </xpath>
+        <xpath expr="//th[@name='th_price_unit']/span" position="attributes">
+            <attribute name="t-if">not is_dgii_ecf_print</attribute>
+        </xpath>
+        <xpath expr="//th[@name='th_taxes']/span" position="before">
+            <span t-if="is_dgii_ecf_print">Impuestos</span>
+        </xpath>
+        <xpath expr="//th[@name='th_taxes']/span" position="attributes">
+            <attribute name="t-if">not is_dgii_ecf_print</attribute>
+        </xpath>
+        <xpath expr="//th[@name='th_subtotal']/span[@groups='account.group_show_line_subtotals_tax_excluded']" position="before">
+            <span t-if="is_dgii_ecf_print" groups="account.group_show_line_subtotals_tax_excluded">Importe</span>
+        </xpath>
+        <xpath expr="//th[@name='th_subtotal']/span[@groups='account.group_show_line_subtotals_tax_excluded']" position="attributes">
+            <attribute name="t-if">not is_dgii_ecf_print</attribute>
+        </xpath>
+        <xpath expr="//th[@name='th_subtotal']/span[@groups='account.group_show_line_subtotals_tax_included']" position="before">
+            <span t-if="is_dgii_ecf_print" groups="account.group_show_line_subtotals_tax_included">Importe</span>
+        </xpath>
+        <xpath expr="//th[@name='th_subtotal']/span[@groups='account.group_show_line_subtotals_tax_included']" position="attributes">
+            <attribute name="t-if">not is_dgii_ecf_print</attribute>
+        </xpath>
+
         <xpath expr="//div[@id='informations' and hasclass('row')]" position="attributes">
             <attribute name="t-if">not is_l10n_do_invoice</attribute>
         </xpath>
@@ -140,11 +184,14 @@
             </div>
         </xpath>
 
-        <xpath expr="//div[@name='invoice_partner_address']" position="attributes">
-            <attribute name="t-attf-class">{{ 'd-none' if is_dgii_ecf_print else '' }}</attribute>
+        <xpath expr="//div[@name='invoice_partner_address'][@t-if='o.partner_id.vat']" position="attributes">
+            <attribute name="t-if">o.partner_id.vat and not is_dgii_ecf_print</attribute>
+        </xpath>
+        <xpath expr="//div[@name='invoice_partner_address'][@t-if='o.partner_id.vat == False']" position="attributes">
+            <attribute name="t-if">o.partner_id.vat == False and not is_dgii_ecf_print</attribute>
         </xpath>
         <xpath expr="//div[@name='client_address']" position="attributes">
-            <attribute name="t-attf-class">{{ 'd-none' if is_dgii_ecf_print else '' }}</attribute>
+            <attribute name="t-if">o.partner_id.street and not is_dgii_ecf_print</attribute>
         </xpath>
 
         <!-- Hide paper copy labels on DGII e-CF -->

@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 
-from odoo import fields,models, api, _
+from odoo import fields, models, api, _
+from odoo.exceptions import UserError
 import logging
+import re
 
 _logger = logging.getLogger(__name__)
 
@@ -71,11 +73,64 @@ class AccountMove(models.Model):
                         ("state", "=", "active"),
                     ],
                     order="expiration_date, id desc",
-                    limit=1,   
-                )     
+                    limit=1,
+                )
+
+            if (
+                inv.move_type == "in_invoice"
+                and inv.l10n_latam_document_type_id
+                and inv.l10n_latam_document_type_id.l10n_do_ncf_type in ("informal", "e-informal")
+                and not inv.l10n_do_fiscal_sequence_id
+            ):
+                digits = re.sub(r"\D", "", inv.partner_id.vat or "")
+                if len(digits) == 11:
+                    domain = [
+                        ("company_id", "parent_of", inv.company_id.ids),
+                        ("fiscal_type_id", "=", inv.l10n_latam_document_type_id.id),
+                        ("state", "=", "active"),
+                    ]
+                    if inv.invoice_date:
+                        domain.append(("expiration_date", ">=", inv.invoice_date))
+                    else:
+                        domain.append(
+                            ("expiration_date", ">=", fields.Date.context_today(inv))
+                        )
+                    l10n_do_fiscal_sequence_id = inv.env["account.fiscal.sequence"].search(
+                        domain, order="expiration_date, id desc", limit=1
+                    )
+                    if l10n_do_fiscal_sequence_id:
+                        inv.l10n_do_fiscal_sequence_id = l10n_do_fiscal_sequence_id
 
     def _post(self, soft=True):
         """Override to defer sequence consumption for WebPOS ECF invoices"""
+        for inv in self:
+            if (
+                inv.move_type == "in_invoice"
+                and inv.l10n_latam_use_documents
+                and inv.l10n_latam_document_type_id
+                and inv.l10n_latam_document_type_id.l10n_do_ncf_type in ("informal", "e-informal")
+            ):
+                digits = re.sub(r"\D", "", inv.partner_id.vat or "")
+                partner_name = inv.partner_id.display_name
+                if len(digits) == 9:
+                    raise UserError(
+                        _(
+                            "Las facturas de Proveedor Informal (E41) solo aplican a "
+                            "personas físicas con cédula de 11 dígitos. El proveedor "
+                            "%s tiene un RNC de 9 dígitos."
+                        )
+                        % partner_name
+                    )
+                if len(digits) != 11:
+                    raise UserError(
+                        _(
+                            "Las facturas de Proveedor Informal (E41) requieren una "
+                            "cédula válida de 11 dígitos para el proveedor %s "
+                            "(puede incluir guiones)."
+                        )
+                        % partner_name
+                    )
+
         res = super()._post(soft)
 
         for inv in self:

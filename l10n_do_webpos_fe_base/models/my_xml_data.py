@@ -488,7 +488,7 @@ class MyXMLData(models.Model):
 
         # Process invoice lines with additional tax and product information
         processed_lines = []
-        for line in invoice.invoice_line_ids:
+        for line in invoice.invoice_line_ids.filtered(lambda l: l.display_type == 'product'):
             line_data = {
                 'name': line.name,
                 'price_unit': line.price_unit,

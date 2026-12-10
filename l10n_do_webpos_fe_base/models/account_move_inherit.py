@@ -964,6 +964,17 @@ class AccountMove(models.Model):
             _logger.error(f"Error preparing invoice data for API: {str(e)}")
             raise UserError(_('Error preparing invoice data: %s') % str(e))
 
+    def _webpos_generate_xml_api_data(self, type_document):
+        """JSON-RPC params for /generate_xml (posting and rebuild must use the same payload)."""
+        self.ensure_one()
+        invoice_data = self._prepare_invoice_data_for_api(self)
+        if not invoice_data or not invoice_data.get('record'):
+            raise UserError(_('Invalid invoice data. Cannot generate XML.'))
+        return {
+            'invoice_data': invoice_data,
+            'type_document': type_document,
+        }
+
     def build_xml_to_print(self, invoice, type_document):
         """Generate XML using the webpos_api endpoint with comprehensive logging"""
         try:
@@ -984,34 +995,17 @@ class AccountMove(models.Model):
             _logger.info("Fiscal Number: %s", invoice.l10n_latam_document_number)
             _logger.info("Journal Uses Documents: %s", invoice.journal_id.l10n_latam_use_documents)
             
-            # Prepare invoice data for the API
-            
-            invoice_data = self._prepare_invoice_data_for_api(invoice)
-            
-            # Log the prepared invoice data for debugging
-            _logger.info("Prepared Invoice Data:")
-            _logger.info(json.dumps(invoice_data, indent=2))
-            
-            # Validate invoice data before API call
-            if not invoice_data or not invoice_data.get('record'):
-                _logger.error("Invalid invoice data: Empty or missing record")
-                raise UserError(_('Invalid invoice data. Cannot generate XML.'))
-            
-            # Call the webpos_api generate_xml endpoint
-            api_data = {
-                'invoice_data': invoice_data,
-                'type_document': type_document
-            }
-            
+            api_data = invoice._webpos_generate_xml_api_data(type_document)
+
             _logger.info("Calling WebPOS API with type_document: %s", type_document)
             _logger.info("API Request Data: %s", json.dumps(api_data, indent=2))
-            
-            response = self._call_webpos_api('/generate_xml', api_data)
+
+            response = invoice._call_webpos_api('/generate_xml', api_data)
 
             _logger.info("WebPOS API Response:")
             _logger.info(json.dumps(response, indent=2))
 
-            result = self._webpos_api_result_payload(response)
+            result = invoice._webpos_api_result_payload(response)
             xml_content = result.get('xml_content', '')
             xml_name = result.get('xml_name', f'{type_document}_{invoice.l10n_latam_document_number}.xml')
             

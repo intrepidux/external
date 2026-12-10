@@ -473,137 +473,16 @@ class MyXMLData(models.Model):
         self.verify_sent_encf()
 
     def rebuild_xml_to_send(self):
-        # TODO: Define the URL of the webpos_api server. This could be a system parameter.
-        # For now, assuming it's running on the same server for testing.
-        # Replace with the actual URL when deploying on a separate server.
-        
-        # Get the API URL from system parameters or use default
-        api_base_url = self.env['ir.config_parameter'].sudo().get_param('webpos_api.base_url', 'http://localhost:8069')
-        api_url = f'{api_base_url}/generate_xml'
-
-        # Gather data from the current record and related records
         invoice = self.account_move_id
         if not invoice:
             raise UserError("No associated invoice record found.")
 
-        # Process invoice lines with additional tax and product information
-        processed_lines = []
-        for line in invoice.invoice_line_ids.filtered(lambda l: l.display_type == 'product'):
-            line_data = {
-                'name': line.name,
-                'price_unit': line.price_unit,
-                'quantity': line.quantity,
-                'discount': line.discount,
-                'price_subtotal': line.price_subtotal,
-                'price_total': line.price_total,
-                'product_id': {
-                    'id': line.product_id.id if line.product_id else False,
-                    'name': line.product_id.name if line.product_id else '',
-                    'default_code': line.product_id.default_code if line.product_id else '',
-                },
-                'currency_id': {
-                    'id': line.currency_id.id,
-                    'name': line.currency_id.name,
-                    'decimal_places': line.currency_id.decimal_places,
-                },
-                'tax_ids': []
-            }
-            
-            # Process tax information for each line
-            for tax in line.tax_ids:
-                tax_data = invoice._webpos_serialize_line_tax(tax)
-                tax_data.update({
-                    'id': tax.id,
-                    'tax_scope': getattr(tax, 'tax_scope', ''),
-                })
-                line_data['tax_ids'].append(tax_data)
-            
-            processed_lines.append(line_data)
-
-        # Helper function to safely get and format date fields
-        def safe_date_format(date_obj):
-            if date_obj:
-                if isinstance(date_obj, (datetime, date)):
-                    return date_obj.strftime('%Y-%m-%d')
-                return str(date_obj)
-            return False
-
-        # Safely get NCF expiration date from invoice or journal
-        ncf_expiration_date = getattr(invoice, 'ncf_expiration_date', None) or getattr(invoice.journal_id, 'l10n_do_ncf_expiration_date', None)
-
-        # Construct the invoice_data dictionary for the API in the expected nested format
-        invoice_data_payload = {
-            'record': {
-                'invoice_date': safe_date_format(invoice.invoice_date),
-                'l10n_latam_document_number': invoice.l10n_latam_document_number or '',
-                'ncf_expiration_date': safe_date_format(ncf_expiration_date),
-                'partner_id': {
-                    'name': invoice.partner_id.name or '',
-                    'vat': invoice.partner_id.vat or '',
-                    'street': invoice.partner_id.street or '',
-                    'state_name': invoice.partner_id.state_id.name if invoice.partner_id.state_id else '',
-                    'country_name': invoice.partner_id.country_id.name if invoice.partner_id.country_id else '',
-                    'email': invoice.partner_id.email or '',
-                },
-                'currency_id': {
-                    'id': invoice.currency_id.id,
-                    'name': invoice.currency_id.name,
-                    'decimal_places': invoice.currency_id.decimal_places,
-                    'inverse_rate': invoice.currency_id.inverse_rate,
-                },
-                'company_id': {
-                    'fe_webpos_id': self._serialize_datetime_data(invoice.company_id.fe_webpos_id.read()) if invoice.company_id.fe_webpos_id else [],
-                },
-                'invoice_payments_widget': self._serialize_datetime_data(invoice.invoice_payments_widget),
-                'payment_ids': self._serialize_datetime_data(invoice.payment_ids.read()) if invoice.payment_ids else [],
-                'l10n_do_origin_ncf': invoice.l10n_do_origin_ncf,
-                'debit_origin_id': invoice.debit_origin_id.id if invoice.debit_origin_id else False,
-                'withholded_itbis': getattr(invoice, 'withholded_itbis', 0.0),
-                'income_withholding': getattr(invoice, 'income_withholding', 0.0),
-                'aditional_info_invoice_header1': getattr(invoice, 'aditional_info_invoice_header1', ''),
-                'aditional_info_invoice_header2': getattr(invoice, 'aditional_info_invoice_header2', ''),
-            },
-            'lines': processed_lines,  # Use processed lines with tax information
-            'origin_document_data': False,
-            'current_user_login_data': False,
-        }
-
-        # Determine the document type based on the current record (self.name)
-        type_document = self.doc_type_E(self.name)
-
-        # Prepare the payload for the API request in JSON-RPC format
-        # Apply datetime serialization to the entire payload to ensure no datetime objects remain
-        payload = {
-            'jsonrpc': '2.0',
-            'method': 'call',
-            'params': {
-                'invoice_data': self._serialize_datetime_data(invoice_data_payload),
-                'type_document': type_document,
-            },
-            'id': self.id or 1,
-        }
-
-        # Set proper headers
-        headers = {
-            'Content-Type': 'application/json',
-        }
+        type_document = invoice.doc_type_E(invoice)
+        api_data = invoice._webpos_generate_xml_api_data(type_document)
 
         try:
-            # Make the POST request to the webpos_api
-            response = requests.post(api_url, json=payload, headers=headers, timeout=30)
-            response.raise_for_status()
-
-            # Process the API response (which is also in JSON-RPC format)
-            response_jsonrpc = response.json()
-
-            # Check for JSON-RPC errors first
-            if 'error' in response_jsonrpc:
-                error_details = response_jsonrpc['error']
-                _logger.error('API returned JSON-RPC error: %s', error_details)
-                raise UserError(_('API Error: %s') % error_details.get('message', 'Unknown JSON-RPC error'))
-
-            # Process successful result
-            response_data = response_jsonrpc.get('result')
+            response_jsonrpc = invoice._call_webpos_api('/generate_xml', api_data)
+            response_data = invoice._webpos_api_result_payload(response_jsonrpc)
 
             if not response_data:
                 _logger.error('No result data in API response: %s', response_jsonrpc)
@@ -627,18 +506,8 @@ class MyXMLData(models.Model):
                 _logger.error('Unexpected API response format: %s', response_data)
                 raise UserError(_('Unexpected response format from XML generation API'))
 
-        except requests.exceptions.Timeout:
-            _logger.error('Timeout communicating with webpos_api')
-            raise UserError(_('Timeout error: XML generation API did not respond within 30 seconds'))
-        except requests.exceptions.ConnectionError:
-            _logger.error('Connection error communicating with webpos_api at %s', api_url)
-            raise UserError(_('Connection error: Could not connect to XML generation API at %s') % api_url)
-        except requests.exceptions.RequestException as e:
-            _logger.error('Error communicating with webpos_api: %s', str(e))
-            raise UserError(_('Error communicating with XML generation API: %s') % str(e))
-        except json.JSONDecodeError as e:
-            _logger.error('Invalid JSON response from webpos_api: %s', str(e))
-            raise UserError(_('Invalid JSON response from XML generation API'))
+        except UserError:
+            raise
         except Exception as e:
             _logger.error('An unexpected error occurred during XML generation API call: %s', str(e))
             raise UserError(_('An unexpected error occurred during XML generation: %s') % str(e))

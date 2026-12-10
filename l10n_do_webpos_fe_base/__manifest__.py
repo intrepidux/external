@@ -8,7 +8,7 @@
     "license": "OPL-1",
     "support": "soporte@intrepidux.com",
     'category': 'Localization',
-    'version': "16.0.1.0.38",
+    'version': "16.0.1.0.39",
 
     # any module necessary for this one to work correctly
     'depends': ['base','account','l10n_do'],

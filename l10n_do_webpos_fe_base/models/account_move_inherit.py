@@ -646,17 +646,34 @@ class AccountMove(models.Model):
             tax_data['tipo_impuesto_webpos_itbis'] = code
         return tax_data
 
+    def _webpos_partner_payload_fields(self, partner):
+        partner = partner.commercial_partner_id or partner
+        payer = getattr(partner, 'l10n_do_dgii_tax_payer_type', False) or False
+        country_code = partner.country_id.code or ''
+        raw_vat = (partner.vat or '').strip()
+        if payer == 'foreigner':
+            vat = raw_vat
+        else:
+            vat = ''.join(c for c in raw_vat if c.isdigit())
+        return {
+            'l10n_do_dgii_tax_payer_type': payer,
+            'country_code': country_code,
+            'vat': vat,
+        }
+
     def _prepare_invoice_data_for_api(self, invoice):
         """Prepare comprehensive invoice data for API with robust error handling"""
         try:
             # Prepare partner data with comprehensive fallback
+            p = invoice.partner_id
+            extra = self._webpos_partner_payload_fields(p)
             partner_data = {
-                'name': invoice.partner_id.name or '',
-                'vat': ''.join(filter(str.isdigit, invoice.partner_id.vat or '')),
-                'street': invoice.partner_id.street or '',
-                'state_name': invoice.partner_id.state_id.name if invoice.partner_id.state_id else '',
-                'country_name': invoice.partner_id.country_id.name if invoice.partner_id.country_id else '',
-                'email': invoice.partner_id.email or ''
+                'name': p.name or '',
+                'street': p.street or '',
+                'state_name': p.state_id.name if p.state_id else '',
+                'country_name': p.country_id.name if p.country_id else '',
+                'email': p.email or '',
+                **extra,
             }
 
             # Prepare currency data

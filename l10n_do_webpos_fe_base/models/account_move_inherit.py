@@ -80,6 +80,12 @@ class AccountMove(models.Model):
         store=False,
     )
 
+    webpos_foreigner_do_warning = fields.Boolean(
+        string='Aviso extranjero con pais DO',
+        compute='_compute_webpos_foreigner_do_warning',
+        store=False,
+    )
+
     l10n_do_itbis_tax_group_id = fields.Many2one(
         'account.tax.group',
         string='ITBIS Tax Group',
@@ -91,6 +97,28 @@ class AccountMove(models.Model):
         itbis_group = self.env.ref('l10n_do.tax_group_itbis', raise_if_not_found=False)
         for record in self:
             record.l10n_do_itbis_tax_group_id = itbis_group
+
+    @api.depends(
+        'move_type',
+        'journal_id.is_webpos',
+        'partner_id',
+        'partner_id.country_id',
+        'partner_id.commercial_partner_id',
+        'partner_id.commercial_partner_id.country_id',
+    )
+    def _compute_webpos_foreigner_do_warning(self):
+        for move in self:
+            warning = False
+            if (
+                move.move_type in ('out_invoice', 'out_refund')
+                and move.journal_id.is_webpos
+                and move.partner_id
+            ):
+                partner = move.partner_id.commercial_partner_id or move.partner_id
+                payer = getattr(partner, 'l10n_do_dgii_tax_payer_type', False) or False
+                if payer == 'foreigner' and partner.country_id.code == 'DO':
+                    warning = True
+            move.webpos_foreigner_do_warning = warning
 
     # Espejo de my.xml.data: sin store. account_move crece mucho; el XML vive en my.xml.data.
     xml_name = fields.Char(related='xml_data_id.name', string='Name XML', store=False)
@@ -312,18 +340,6 @@ class AccountMove(models.Model):
             if not self.partner_id.vat or not self.partner_id.vat.strip():
                 errors.append(
                     _("- Cliente sin RNC/Cédula: Para facturas >= RD$250,000 es obligatorio.")
-                )
-
-        if self.move_type in ('out_invoice', 'out_refund'):
-            partner = self.partner_id.commercial_partner_id or self.partner_id
-            payer = getattr(partner, 'l10n_do_dgii_tax_payer_type', False) or False
-            if payer == 'foreigner' and partner.country_id.code == 'DO':
-                errors.append(
-                    _(
-                        '- Cliente %s marcado como extranjero con pais Republica Dominicana: '
-                        'corrija el pais del cliente.'
-                    )
-                    % (partner.name or '')
                 )
 
         for line in product_lines:

@@ -314,6 +314,18 @@ class AccountMove(models.Model):
                     _("- Cliente sin RNC/Cédula: Para facturas >= RD$250,000 es obligatorio.")
                 )
 
+        if self.move_type in ('out_invoice', 'out_refund'):
+            partner = self.partner_id.commercial_partner_id or self.partner_id
+            payer = getattr(partner, 'l10n_do_dgii_tax_payer_type', False) or False
+            if payer == 'foreigner' and partner.country_id.code == 'DO':
+                errors.append(
+                    _(
+                        '- Cliente %s marcado como extranjero con pais Republica Dominicana: '
+                        'corrija el pais del cliente.'
+                    )
+                    % (partner.name or '')
+                )
+
         for line in product_lines:
             label = (self.get_clean_description(line) or line.name or '').strip()
             if not label:
@@ -493,23 +505,7 @@ class AccountMove(models.Model):
 
         return sent_ok
 
-    def _webpos_check_foreigner_partner_country(self):
-        for move in self:
-            if move.move_type not in ('out_invoice', 'out_refund'):
-                continue
-            partner = move.partner_id.commercial_partner_id or move.partner_id
-            payer = getattr(partner, 'l10n_do_dgii_tax_payer_type', False) or False
-            if payer == 'foreigner' and partner.country_id.code == 'DO':
-                raise UserError(
-                    _(
-                        'El cliente %s esta marcado como extranjero pero su pais es Republica '
-                        'Dominicana. Corrige el pais del cliente antes de confirmar la factura.'
-                    )
-                    % (partner.name or '')
-                )
-
     def action_post(self):
-        self._webpos_check_foreigner_partner_country()
         self.env['webpos.gate']._webpos_gate_assert_moves_operable(self)
         webpos_moves = self.filtered(lambda m: m._is_webpos_candidate_for_post())
         for invoice in webpos_moves:

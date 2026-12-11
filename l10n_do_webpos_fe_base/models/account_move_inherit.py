@@ -314,6 +314,18 @@ class AccountMove(models.Model):
                     _("- Cliente sin RNC/Cédula: Para facturas >= RD$250,000 es obligatorio.")
                 )
 
+        if self.move_type in ('out_invoice', 'out_refund'):
+            partner = self.partner_id.commercial_partner_id or self.partner_id
+            payer = getattr(partner, 'l10n_do_dgii_tax_payer_type', False) or False
+            if payer == 'foreigner' and partner.country_id.code == 'DO':
+                errors.append(
+                    _(
+                        '- Cliente %s marcado como extranjero con pais Republica Dominicana: '
+                        'corrija el pais del cliente.'
+                    )
+                    % (partner.name or '')
+                )
+
         for line in product_lines:
             label = (self.get_clean_description(line) or line.name or '').strip()
             if not label:
